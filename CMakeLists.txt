@@ -10,7 +10,15 @@ find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 
-add_executable(udp_joy_node src/udp_joy_node.cpp)
+# 1. 分割した src/udp_receiver.cpp を追加
+add_executable(udp_joy_node
+  src/udp_joy_node.cpp
+  src/udp_receiver.cpp
+)
+
+# 2. include/udp_joy_bridge/udp_receiver.hpp を読み込めるようにする
+target_include_directories(udp_joy_node PRIVATE include)
+
 ament_target_dependencies(udp_joy_node
   rclcpp
   sensor_msgs
