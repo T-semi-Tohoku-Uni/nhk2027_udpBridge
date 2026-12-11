@@ -19,14 +19,17 @@ struct PacketInfo {
 
 class UdpReceiver {
 public:
-  // 初期化に失敗した場合は std::runtime_error を送出
-  explicit UdpReceiver(int port, int timeout_ms = 200);
+  UdpReceiver(int port, int timeout_ms);
   ~UdpReceiver();
 
   UdpReceiver(const UdpReceiver &) = delete;
   UdpReceiver &operator=(const UdpReceiver &) = delete;
 
   RecvStatus receive(uint8_t *buf, size_t max_len, PacketInfo &info);
+
+  // ★追加：バッファに溜まった古いパケットを読み飛ばし、最新の1つだけを取得する
+  RecvStatus receive_latest(uint8_t *buf, size_t max_len, PacketInfo &info);
+
   const std::string &last_error() const { return last_error_; }
 
 private:

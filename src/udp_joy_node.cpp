@@ -24,7 +24,7 @@ public:
     joy_pub_ = this->create_publisher<sensor_msgs::msg::Joy>("joy", 10);
     mode_pub_ = this->create_publisher<std_msgs::msg::UInt8>("controller_mode", 10);
 
-    // 3. UDP受信開始 200msのタイムアウトを設定
+    // 3. UDP受信開始
     receiver_ = std::make_unique<UdpReceiver>(listen_port_, 200);
     RCLCPP_INFO(this->get_logger(), "Listening UDP on 0.0.0.0:%d ...", listen_port_);
 
@@ -48,7 +48,8 @@ private:
     PacketInfo info{};
 
     while (rclcpp::ok()) {
-      RecvStatus status = receiver_->receive(buf.data(), buf.size(), info);
+      // ★変更：溜まった古いパケットを読み飛ばし、最新の1つだけを受け取る
+      RecvStatus status = receiver_->receive_latest(buf.data(), buf.size(), info);
 
       if (status == RecvStatus::kTimeout) {
         RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 3000,
