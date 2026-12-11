@@ -24,7 +24,7 @@ public:
     joy_pub_ = this->create_publisher<sensor_msgs::msg::Joy>("joy", 10);
     mode_pub_ = this->create_publisher<std_msgs::msg::UInt8>("controller_mode", 10);
 
-    // 3. UDP受信開始
+    // 3. UDP受信開始 200msのタイムアウトを設定
     receiver_ = std::make_unique<UdpReceiver>(listen_port_, 200);
     RCLCPP_INFO(this->get_logger(), "Listening UDP on 0.0.0.0:%d ...", listen_port_);
 
