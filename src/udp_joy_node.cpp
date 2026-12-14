@@ -15,7 +15,7 @@ public:
   UdpJoyNode() : Node("udp_joy_node") {
     // 1. パラメータ・デフォルト設定
     this->declare_parameter<int>("listen_port", 5005);
-    this->declare_parameter<int>("button_bits", 7);
+    this->declare_parameter<int>("button_bits", 8);
 
     listen_port_ = this->get_parameter("listen_port").as_int();
     button_bits_ = this->get_parameter("button_bits").as_int();
