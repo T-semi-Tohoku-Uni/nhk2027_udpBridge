@@ -41,7 +41,7 @@ private:
   // プロトコル定義（フレーム仕様を変えたいときはここを編集）
   static constexpr uint8_t MAGIC_BYTE = 0x4B;
   static constexpr size_t MIN_FRAME_SIZE = 19;
-  static constexpr size_t BUF_SIZE = 1024;
+  static constexpr size_t BUF_SIZE = 30;
 
   void receive_loop() {
     std::array<uint8_t, BUF_SIZE> buf{};
