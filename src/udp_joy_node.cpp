@@ -5,8 +5,9 @@
 #include <stdexcept>
 #include <thread>
 
+// ★変更：Twistメッセージ用のヘッダを追加（Joyは不要になったので削除）
+#include "geometry_msgs/msg/twist.hpp"
 #include "rclcpp/rclcpp.hpp"
-#include "sensor_msgs/msg/joy.hpp"
 #include "std_msgs/msg/u_int8.hpp"
 #include "udp_joy_bridge/udp_receiver.hpp"
 
@@ -21,7 +22,8 @@ public:
     button_bits_ = this->get_parameter("button_bits").as_int();
 
     // 2. 送信先トピックの設定
-    joy_pub_ = this->create_publisher<sensor_msgs::msg::Joy>("joy", 10);
+    // ★変更：型を Twist に、トピック名をカメ用の "turtle1/cmd_vel" に変更
+    cmd_vel_pub_ = this->create_publisher<geometry_msgs::msg::Twist>("turtle1/cmd_vel", 10);
     mode_pub_ = this->create_publisher<std_msgs::msg::UInt8>("controller_mode", 10);
 
     // 3. UDP受信開始
@@ -38,7 +40,7 @@ public:
   }
 
 private:
-  // プロトコル定義（フレーム仕様を変えたいときはここを編集）
+  // プロトコル定義
   static constexpr uint8_t MAGIC_BYTE = 0x4B;
   static constexpr size_t MIN_FRAME_SIZE = 19;
   static constexpr size_t BUF_SIZE = 30;
@@ -48,7 +50,6 @@ private:
     PacketInfo info{};
 
     while (rclcpp::ok()) {
-      // ★変更：溜まった古いパケットを読み飛ばし、最新の1つだけを受け取る
       RecvStatus status = receiver_->receive_latest(buf.data(), buf.size(), info);
 
       if (status == RecvStatus::kTimeout) {
@@ -77,30 +78,22 @@ private:
 
   // バイト列の展開とROS 2トピックへのPublish
   void publish_packet(const uint8_t *buf, size_t len) {
+    (void)len;  // ★変更：今回はボタン（19バイト目以降）を使わないため未使用警告を抑制
+
     uint8_t mode = buf[1];
     float lx = 0.0f, ly = 0.0f, rx = 0.0f, ry = 0.0f;
     std::memcpy(&lx, &buf[2], sizeof(float));
     std::memcpy(&ly, &buf[6], sizeof(float));
     std::memcpy(&rx, &buf[10], sizeof(float));
     std::memcpy(&ry, &buf[14], sizeof(float));
+    (void)rx;  // 未使用警告の抑制
+    (void)ry;
 
-    uint16_t raw_buttons = 0;
-    if (len >= 20) {
-      std::memcpy(&raw_buttons, &buf[18], sizeof(uint16_t));
-    } else if (len == 19) {
-      raw_buttons = buf[18];
-    }
-
-    auto joy_msg = sensor_msgs::msg::Joy();
-    joy_msg.header.stamp = this->now();
-    joy_msg.header.frame_id = "joy";
-    joy_msg.axes = {lx, ly, rx, ry};
-
-    joy_msg.buttons.resize(button_bits_);
-    for (int i = 0; i < button_bits_; ++i) {
-      joy_msg.buttons[i] = (raw_buttons & (1U << i)) ? 1 : 0;
-    }
-    joy_pub_->publish(joy_msg);
+    // ★変更：Joy の代わりに Twist メッセージを組み立てて送信
+    auto twist_msg = geometry_msgs::msg::Twist();
+    twist_msg.linear.x = ly * 2.0;   // 左スティック上下 → 前後速度（m/s）
+    twist_msg.angular.z = lx * 2.0;  // 左スティック左右 → 旋回速度（rad/s）
+    cmd_vel_pub_->publish(twist_msg);
 
     auto mode_msg = std_msgs::msg::UInt8();
     mode_msg.data = mode;
@@ -109,10 +102,11 @@ private:
 
   int listen_port_;
   int button_bits_;
-  rclcpp::Publisher<sensor_msgs::msg::Joy>::SharedPtr joy_pub_;
+  // ★変更：Publisher の型と変数名を Twist 用に変更
+  rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_pub_;
   rclcpp::Publisher<std_msgs::msg::UInt8>::SharedPtr mode_pub_;
   std::unique_ptr<UdpReceiver> receiver_;
-  std::thread recv_thread_;  // 破棄時に先にjoinされるよう最後に宣言
+  std::thread recv_thread_;
 };
 
 int main(int argc, char *argv[]) {

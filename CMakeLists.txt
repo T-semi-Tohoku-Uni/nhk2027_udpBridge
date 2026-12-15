@@ -7,7 +7,7 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
-find_package(sensor_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 
 # 1. 分割した src/udp_receiver.cpp を追加
@@ -21,7 +21,7 @@ target_include_directories(udp_joy_node PRIVATE include)
 
 ament_target_dependencies(udp_joy_node
   rclcpp
-  sensor_msgs
+  geometry_msgs
   std_msgs
 )
 
