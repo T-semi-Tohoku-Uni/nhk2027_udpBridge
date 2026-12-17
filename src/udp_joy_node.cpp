@@ -1,12 +1,15 @@
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <thread>
 
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/joy.hpp"
+#include "std_msgs/msg/string.hpp"
 #include "std_msgs/msg/u_int8.hpp"
 #include "udp_joy_bridge/udp_receiver.hpp"
 
@@ -23,6 +26,7 @@ public:
     // 2. 送信先トピックの設定
     joy_pub_ = this->create_publisher<sensor_msgs::msg::Joy>("joy", 10);
     mode_pub_ = this->create_publisher<std_msgs::msg::UInt8>("controller_mode", 10);
+    client_ip_pub_ = this->create_publisher<std_msgs::msg::String>("/unity_client_ip", 10);
 
     // 3. UDP受信開始
     receiver_ = std::make_unique<UdpReceiver>(listen_port_, 200);
@@ -48,7 +52,7 @@ private:
     PacketInfo info{};
 
     while (rclcpp::ok()) {
-      // ★変更：溜まった古いパケットを読み飛ばし、最新の1つだけを受け取る
+      // 溜まった古いパケットを読み飛ばし、最新の1つだけを受け取る
       RecvStatus status = receiver_->receive_latest(buf.data(), buf.size(), info);
 
       if (status == RecvStatus::kTimeout) {
@@ -72,6 +76,24 @@ private:
       }
 
       publish_packet(buf.data(), info.length);
+
+      // 監視ノードへスマホのIPを通知（IP変化時、または1秒おきに間引き）
+      if (!info.src_ip.empty()) {
+        const auto now = std::chrono::steady_clock::now();
+        const bool ip_changed = (info.src_ip != last_client_ip_);
+        const bool interval_elapsed =
+            !has_sent_ip_ ||
+            std::chrono::duration_cast<std::chrono::seconds>(now - last_ip_pub_time_).count() >= 1;
+
+        if (ip_changed || interval_elapsed) {
+          std_msgs::msg::String ip_msg;
+          ip_msg.data = info.src_ip;
+          client_ip_pub_->publish(ip_msg);
+          last_client_ip_ = info.src_ip;
+          last_ip_pub_time_ = now;
+          has_sent_ip_ = true;
+        }
+      }
     }
   }
 
@@ -110,7 +132,11 @@ private:
   int listen_port_;
   int button_bits_;
   rclcpp::Publisher<sensor_msgs::msg::Joy>::SharedPtr joy_pub_;
-  rclcpp::Publisher<std_msgs::msg::UInt8>::SharedPtr mode_pub_;
+  rclcpp::Publisher<sensor_msgs::msg::UInt8>::SharedPtr mode_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr client_ip_pub_;
+  std::string last_client_ip_;
+  std::chrono::steady_clock::time_point last_ip_pub_time_{};
+  bool has_sent_ip_ = false;
   std::unique_ptr<UdpReceiver> receiver_;
   std::thread recv_thread_;  // 破棄時に先にjoinされるよう最後に宣言
 };
