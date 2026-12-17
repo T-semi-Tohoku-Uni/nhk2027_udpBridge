@@ -132,7 +132,7 @@ private:
   int listen_port_;
   int button_bits_;
   rclcpp::Publisher<sensor_msgs::msg::Joy>::SharedPtr joy_pub_;
-  rclcpp::Publisher<sensor_msgs::msg::UInt8>::SharedPtr mode_pub_;
+  rclcpp::Publisher<std_msgs::msg::UInt8>::SharedPtr mode_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr client_ip_pub_;
   std::string last_client_ip_;
   std::chrono::steady_clock::time_point last_ip_pub_time_{};
