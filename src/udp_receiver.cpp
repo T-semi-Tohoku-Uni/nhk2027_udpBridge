@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cstring>
 #include <stdexcept>
+#include <vector>
 
 UdpReceiver::UdpReceiver(int port, int timeout_ms) {
   sock_ = socket(AF_INET, SOCK_DGRAM, 0);
@@ -86,13 +87,16 @@ RecvStatus UdpReceiver::receive_latest(uint8_t *buf, size_t max_len, PacketInfo 
     return RecvStatus::kError;
   }
 
-  // 2. バッファに後続のパケットが溜まっていれば、MSG_DONTWAIT（待機なし）で
-  //    空になるまで読み出し続け、buf を最新データで上書きする
+  bool have_valid_packet = len >= 20 && buf[0] == 0x4B;
+  size_t selected_len = static_cast<size_t>(len);
+
+  // 2. 後続パケットを読み出し、有効なものだけ buf と送信元情報に反映する
+  std::vector<uint8_t> next_buf(max_len);
   while (true) {
     struct sockaddr_in next_addr {};
     socklen_t next_len_addr = sizeof(next_addr);
 
-    ssize_t next_len = recvfrom(sock_, buf, max_len, MSG_DONTWAIT,
+    ssize_t next_len = recvfrom(sock_, next_buf.data(), max_len, MSG_DONTWAIT,
                                 reinterpret_cast<struct sockaddr *>(&next_addr), &next_len_addr);
 
     if (next_len < 0) {
@@ -107,9 +111,13 @@ RecvStatus UdpReceiver::receive_latest(uint8_t *buf, size_t max_len, PacketInfo 
       return RecvStatus::kError;
     }
 
-    // まだ新しいパケットがあったのでサイズと送信元情報を更新
-    len = next_len;
-    src_addr = next_addr;
+    const bool next_is_valid = next_len >= 20 && next_buf[0] == 0x4B;
+    if (next_is_valid || !have_valid_packet) {
+      std::memcpy(buf, next_buf.data(), static_cast<size_t>(next_len));
+      selected_len = static_cast<size_t>(next_len);
+      src_addr = next_addr;
+      have_valid_packet = next_is_valid;
+    }
   }
 
   // 3. 最終的に残った最新パケットの情報を格納して返す
@@ -117,6 +125,6 @@ RecvStatus UdpReceiver::receive_latest(uint8_t *buf, size_t max_len, PacketInfo 
   inet_ntop(AF_INET, &src_addr.sin_addr, ip_str, sizeof(ip_str));
   info.src_ip = ip_str;
   info.src_port = ntohs(src_addr.sin_port);
-  info.length = static_cast<size_t>(len);
+  info.length = selected_len;
   return RecvStatus::kSuccess;
 }
