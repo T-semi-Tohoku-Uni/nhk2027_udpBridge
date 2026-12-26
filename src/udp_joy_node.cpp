@@ -1,3 +1,4 @@
+  #include <algorithm>
   #include <array>
   #include <chrono>
   #include <cstdint>
@@ -12,6 +13,7 @@
   #include "std_msgs/msg/string.hpp"
   #include "std_msgs/msg/u_int8.hpp"
   #include "udp_joy_bridge/udp_receiver.hpp"
+  #include "udp_joy_bridge/sequence_tracker.hpp"
 
   class UdpJoyNode : public rclcpp::Node {
   public:
@@ -46,17 +48,19 @@
     static constexpr uint8_t MAGIC_BYTE = 0x4B;
     static constexpr size_t MIN_FRAME_SIZE = 20;
     static constexpr size_t BUF_SIZE = 30;
+    static constexpr size_t MAX_PACKETS_PER_BATCH = 64;
 
     void receive_loop() {
       std::array<uint8_t, BUF_SIZE> buf{};
+      std::array<uint8_t, BUF_SIZE> selected_buf{};
       PacketInfo info{};
+      PacketInfo selected_info{};
 
       while (rclcpp::ok()) {
-        // 溜まった古いパケットを読み飛ばし、最新の1つだけを受け取る
-        RecvStatus status = receiver_->receive_latest(buf.data(), buf.size(), info);
+        RecvStatus status = receiver_->receive(buf.data(), buf.size(), info);
 
         if (status == RecvStatus::kTimeout) {
-          has_last_seq_ = false;
+          sequence_tracker_.reset();
           RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 3000,
                               "Waiting for UDP packets on port %d...", listen_port_);
           continue;
@@ -69,41 +73,57 @@
           break;
         }
 
-        // パケット検証
-        if (info.length < MIN_FRAME_SIZE || buf[0] != MAGIC_BYTE) {
-          RCLCPP_WARN(this->get_logger(), "[INVALID] from %s:%u len=%zu",
-                      info.src_ip.c_str(), info.src_port, info.length);
-          continue;
-        }
+        sequence_tracker_.begin_batch();
+        size_t packets_read = 0;
+        bool have_selected_packet = false;
+        while (packets_read < MAX_PACKETS_PER_BATCH) {
+          if (packets_read > 0) {
+            status = receiver_->receive_nonblocking(buf.data(), buf.size(), info);
+            if (status == RecvStatus::kTimeout || status == RecvStatus::kInterrupted) {
+              break;
+            }
+            if (status == RecvStatus::kError) {
+              RCLCPP_ERROR(this->get_logger(), "recvfrom() error: %s",
+                           receiver_->last_error().c_str());
+              return;
+            }
+          }
 
-        const uint16_t seq = static_cast<uint16_t>(buf[1]) |
-                             (static_cast<uint16_t>(buf[2]) << 8);
-        if (has_last_seq_) {
-          const uint16_t diff = static_cast<uint16_t>(seq - last_seq_);
-          if (diff == 0 || diff >= 0x8000) {
+          ++packets_read;
+          if (info.length < MIN_FRAME_SIZE || buf[0] != MAGIC_BYTE) {
+            RCLCPP_WARN(this->get_logger(), "[INVALID] from %s:%u len=%zu",
+                        info.src_ip.c_str(), info.src_port, info.length);
             continue;
           }
+
+          const uint16_t seq = static_cast<uint16_t>(buf[1]) |
+                               (static_cast<uint16_t>(buf[2]) << 8);
+          if (sequence_tracker_.consider(seq)) {
+            std::copy_n(buf.data(), info.length, selected_buf.data());
+            selected_info = info;
+            have_selected_packet = true;
+          }
         }
-        last_seq_ = seq;
-        has_last_seq_ = true;
 
-        publish_packet(buf.data(), info.length);
+        if (have_selected_packet) {
+          sequence_tracker_.commit();
+          publish_packet(selected_buf.data(), selected_info.length);
 
-        // 監視ノードへスマホのIPを通知（IP変化時、または1秒おきに間引き）
-        if (!info.src_ip.empty()) {
-          const auto now = std::chrono::steady_clock::now();
-          const bool ip_changed = (info.src_ip != last_client_ip_);
-          const bool interval_elapsed =
-              !has_sent_ip_ ||
-              std::chrono::duration_cast<std::chrono::seconds>(now - last_ip_pub_time_).count() >= 1;
+          if (!selected_info.src_ip.empty()) {
+            const auto now = std::chrono::steady_clock::now();
+            const bool ip_changed = (selected_info.src_ip != last_client_ip_);
+            const bool interval_elapsed =
+                !has_sent_ip_ ||
+                std::chrono::duration_cast<std::chrono::seconds>(now - last_ip_pub_time_).count() >= 1;
 
-          if (ip_changed || interval_elapsed) {
-            std_msgs::msg::String ip_msg;
-            ip_msg.data = info.src_ip;
-            client_ip_pub_->publish(ip_msg);
-            last_client_ip_ = info.src_ip;
-            last_ip_pub_time_ = now;
-            has_sent_ip_ = true;
+            if (ip_changed || interval_elapsed) {
+              std_msgs::msg::String ip_msg;
+              ip_msg.data = selected_info.src_ip;
+              client_ip_pub_->publish(ip_msg);
+              last_client_ip_ = selected_info.src_ip;
+              last_ip_pub_time_ = now;
+              has_sent_ip_ = true;
+            }
           }
         }
       }
@@ -147,8 +167,7 @@
     std::string last_client_ip_;
     std::chrono::steady_clock::time_point last_ip_pub_time_{};
     bool has_sent_ip_ = false;
-    uint16_t last_seq_ = 0;
-    bool has_last_seq_ = false;
+    SequenceTracker sequence_tracker_;
     std::unique_ptr<UdpReceiver> receiver_;
     std::thread recv_thread_;  // 破棄時に先にjoinされるよう最後に宣言
   };

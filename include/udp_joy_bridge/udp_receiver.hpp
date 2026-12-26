@@ -26,13 +26,13 @@ public:
   UdpReceiver &operator=(const UdpReceiver &) = delete;
 
   RecvStatus receive(uint8_t *buf, size_t max_len, PacketInfo &info);
-
-  // ★追加：バッファに溜まった古いパケットを読み飛ばし、最新の1つだけを取得する
-  RecvStatus receive_latest(uint8_t *buf, size_t max_len, PacketInfo &info);
+  RecvStatus receive_nonblocking(uint8_t *buf, size_t max_len, PacketInfo &info);
 
   const std::string &last_error() const { return last_error_; }
 
 private:
+  RecvStatus receive_impl(uint8_t *buf, size_t max_len, PacketInfo &info, int flags);
+
   int sock_ = -1;
   std::string last_error_;
 };
